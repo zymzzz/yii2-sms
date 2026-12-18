@@ -1,0 +1,37 @@
+{
+    "name": "zhangzhangzui/yii2-sms",
+    "description": "Yii2 多渠道短信组件 — 场景化模板映射 + 跨厂商故障转移 + 回调状态追踪",
+    "keywords": ["yii2", "sms", "tencentcloud", "aliyun", "huaweicloud", "baiduyun", "短信"],
+    "type": "yii2-extension",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "zhangzhangzui\\yii2sms\\": "src/"
+        }
+    },
+    "authors": [
+        {
+            "name": "张张嘴",
+            "email": "2545866331@qq.com"
+        }
+    ],
+    "require": {
+        "php": ">=7.4",
+        "yiisoft/yii2": "~2.0.55",
+        "yiisoft/yii2-httpclient": "^2.0"
+    },
+    "config": {
+        "allow-plugins": {
+            "yiisoft/yii2-composer": true
+        }
+    },
+    "extra": {
+        "bootstrap": "zhangzhangzui\\yii2sms\\Bootstrap"
+    },
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://asset-packagist.org"
+        }
+    ]
+}
