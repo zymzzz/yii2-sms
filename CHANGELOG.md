@@ -102,3 +102,10 @@
 
 ### Tests
 - 新增 T14（toArray 字段完整性 + params 为原始命名参数），18→19 项全绿。
+
+## [2.2.3] - 2026-12-20
+
+### Changed
+- **许可证切换 MIT → BSD-3-Clause**：与 Yii2 框架（BSD-3-Clause）保持一致。
+  LICENSE 全文替换，composer.json `license` 字段与 README/README.en 许可证章节同步。
+  代码与 API 零改动，对使用方无影响（两者均为宽松型许可证，允许商用/修改/闭源集成）。
