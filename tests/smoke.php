@@ -655,7 +655,7 @@ smoke_check('T13', '渠道级签名: channels[x][sign] 内联配置生效 + 故�
     // 内联 sign 已并入签名解析（旧版是死配置）
     smoke_same('成功渠道签名', $sms->getTemplateManager()->resolveSign(null, 'mock', 'verify_code'), 'channels[mock][sign] 内联配置生效');
 
-    // 场景级 content 不得被当成渠道（v1.2.0 回归：误当渠道会中断故障转移链）
+    // 场景级 content 不得被当成渠道（v2.2.0 回归：误当渠道会中断故障转移链）
     $supported = $sms->getTemplateManager()->getSupportedChannels('verify_code');
     smoke_true(!in_array('content', $supported, true), 'getSupportedChannels 不含 content 幽灵渠道');
     smoke_same(['fail', 'mock'], array_values($supported), '可用渠道仅为真实渠道配置');

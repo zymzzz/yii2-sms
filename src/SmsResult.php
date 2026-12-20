@@ -120,7 +120,7 @@ class SmsResult extends BaseObject
     /**
      * 转为数组（用于业务层输出/日志记录）
      *
-     * 字段与对象属性保持完整对应（v1.2.2 修复：旧版漏了
+     * 字段与对象属性保持完整对应（v2.2.2 修复：旧版漏了
      * params/requestId/providerErrorMessage 三个字段）
      */
     public function toArray(): array

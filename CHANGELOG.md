@@ -84,7 +84,7 @@
 - **故障转移不重解析签名**：签名在 prepare() 只按主渠道解析一次，备用渠道拿主渠道签名发送必被拒。
   现 sendWithFailover() 按目标渠道重新解析（调用级显式签名除外，通过 context['callSign'] 保留）；
   SmsResult::sign 与 fullContent 的【签名】前缀返回实际使用的签名。
-- **【v1.2.0 回归】场景级 content 键被当成"幽灵渠道"**：getSupportedChannels() 直接返回场景配置
+- **【v2.2.0 回归】场景级 content 键被当成"幽灵渠道"**：getSupportedChannels() 直接返回场景配置
   全部键名，含 content 字符串键 → 故障转移尝试实例化名为 content 的驱动 → DriverNotFoundException
   → break 中断整条转移链。配置了场景级 content 的项目会静默失去故障转移能力。
   修复：getSupportedChannels()/isChannelSupported() 仅认数组值键。
