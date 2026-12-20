@@ -3,7 +3,7 @@
     "description": "Yii2 多渠道短信组件 — 场景化模板映射 + 跨厂商故障转移 + 回调状态追踪",
     "keywords": ["yii2", "sms", "tencentcloud", "aliyun", "huaweicloud", "baiduyun", "短信"],
     "type": "yii2-extension",
-    "license": "MIT",
+    "license": "BSD-3-Clause",
     "autoload": {
         "psr-4": {
             "zhangzhangzui\\yii2sms\\": "src/"

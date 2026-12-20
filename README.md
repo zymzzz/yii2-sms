@@ -330,4 +330,4 @@ try {
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+BSD 3-Clause License. See [LICENSE](LICENSE).
