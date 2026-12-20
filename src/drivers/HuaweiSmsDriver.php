@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 华为云短信驱动
  *
@@ -297,24 +298,6 @@ class HuaweiSmsDriver extends AbstractSmsDriver
         return $message->context['templateId'] ?? '';
     }
 
-    /**
-     * 构建完整短信内容
-     *
-     * @param string $sign
-     * @param SmsMessage $message
-     * @return string
-     */
-    private function buildFullContent(string $sign, SmsMessage $message): string
-    {
-        $paramStr = '';
-        if (!empty($message->params)) {
-            $paramStr = implode(', ', array_map(function ($k, $v) {
-                return "{$k}={$v}";
-            }, array_keys($message->params), array_values($message->params)));
-        }
-
-        return "【{$sign}】模板场景:{$message->scene}" . ($paramStr ? " 参数:{$paramStr}" : '');
-    }
 
     /**
      * 提取回调数据

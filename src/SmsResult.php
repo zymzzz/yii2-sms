@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 短信发送结果值对象
  *
@@ -103,19 +104,24 @@ class SmsResult extends BaseObject
      * @param string $channel 渠道
      * @param string $reason 失败原因
      * @param string|null $errorCode 运营商错误码
+     * @param float $duration 本次尝试耗时（秒），用于全渠道失败时汇总总耗时
      */
-    public function addFailoverRecord(string $channel, string $reason, ?string $errorCode = null): void
+    public function addFailoverRecord(string $channel, string $reason, ?string $errorCode = null, float $duration = 0.0): void
     {
         $this->failoverLog[] = [
             'channel' => $channel,
             'reason' => $reason,
             'errorCode' => $errorCode,
+            'duration' => $duration,
             'time' => date('Y-m-d H:i:s'),
         ];
     }
 
     /**
-     * 转为数组（用于日志记录）
+     * 转为数组（用于业务层输出/日志记录）
+     *
+     * 字段与对象属性保持完整对应（v1.2.2 修复：旧版漏了
+     * params/requestId/providerErrorMessage 三个字段）
      */
     public function toArray(): array
     {
@@ -125,11 +131,14 @@ class SmsResult extends BaseObject
             'phoneNumber' => $this->phoneNumber,
             'messageId' => $this->messageId,
             'providerSerialNo' => $this->providerSerialNo,
+            'requestId' => $this->requestId,
             'sign' => $this->sign,
             'scene' => $this->scene,
+            'params' => $this->params,
             'fullContent' => $this->fullContent,
             'errorMessage' => $this->errorMessage,
             'providerErrorCode' => $this->providerErrorCode,
+            'providerErrorMessage' => $this->providerErrorMessage,
             'duration' => round($this->duration, 3),
             'failoverLog' => $this->failoverLog,
         ];

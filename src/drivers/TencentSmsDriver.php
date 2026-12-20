@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 腾讯云短信驱动
  *
@@ -57,6 +58,11 @@ class TencentSmsDriver extends AbstractSmsDriver
      * @var string 地域
      */
     public $region = 'ap-guangzhou';
+
+    /**
+     * @var string 产品名（参与签名的 service，须与 API 域名前缀一致）
+     */
+    public $service = 'sms';
 
     /**
      * @var string 驱动名称
@@ -267,48 +273,16 @@ class TencentSmsDriver extends AbstractSmsDriver
     private function requestApi(string $action, array $params): array
     {
         $timestamp = time();
-        $date = gmdate('Y-m-d', $timestamp);
 
-        // 请求体
+        // 请求体：参与签名的字符串，发送时必须原样按字节发出（postRaw），
+        // 不能交给 httpclient 的 JsonFormatter 重新编码，否则 body 字节与
+        // hashedPayload 不一致，腾讯云返回 AuthFailure.SignatureFailure
         $payload = json_encode($params, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        // 步骤1：拼接规范请求串
-        $httpRequestMethod = 'POST';
-        $canonicalUri = '/';
-        $canonicalQueryString = '';
-        $canonicalHeaders = "content-type:application/json; charset=utf-8\nhost:{$this->host}\nx-tc-action:" . strtolower($action) . "\n";
-        $signedHeaders = 'content-type;host;x-tc-action';
-        $hashedPayload = hash('SHA256', $payload);
-        $canonicalRequest = "{$httpRequestMethod}\n{$canonicalUri}\n{$canonicalQueryString}\n{$canonicalHeaders}\n{$signedHeaders}\n{$hashedPayload}";
+        $signed = $this->buildTc3Signature($action, $payload, $timestamp);
 
-        // 步骤2：拼接待签名字符串
-        $algorithm = 'TC3-HMAC-SHA256';
-        $credentialScope = "{$date}/sms/tc3_request";
-        $hashedCanonicalRequest = hash('SHA256', $canonicalRequest);
-        $stringToSign = "{$algorithm}\n{$timestamp}\n{$credentialScope}\n{$hashedCanonicalRequest}";
-
-        // 步骤3：计算签名
-        $secretDate = hash_hmac('SHA256', $date, 'TC3' . $this->secretKey, true);
-        $secretService = hash_hmac('SHA256', 'sms', $secretDate, true);
-        $secretSigning = hash_hmac('SHA256', 'tc3_request', $secretService, true);
-        $signature = hash_hmac('SHA256', $stringToSign, $secretSigning);
-
-        // 步骤4：拼接 Authorization
-        $authorization = "{$algorithm} Credential={$this->secretId}/{$credentialScope}, SignedHeaders={$signedHeaders}, Signature={$signature}";
-
-        // 请求头
-        $headers = [
-            'Authorization' => $authorization,
-            'Content-Type' => 'application/json; charset=utf-8',
-            'Host' => $this->host,
-            'X-TC-Action' => $action,
-            'X-TC-Version' => $this->version,
-            'X-TC-Timestamp' => (string) $timestamp,
-            'X-TC-Region' => $this->region,
-        ];
-
-        // 发送请求
-        $response = $this->post("https://{$this->host}", json_decode($payload, true), $headers);
+        // 发送请求（原始字符串 body，字节级等于参与签名的 $payload）
+        $response = $this->postRaw("https://{$this->host}", $payload, $signed['headers']);
         $data = $this->parseJsonResponse($response);
 
         // 检查 API 错误
@@ -324,6 +298,88 @@ class TencentSmsDriver extends AbstractSmsDriver
         }
 
         return $data['Response'] ?? $data;
+    }
+
+    /**
+     * 构造 TC3-HMAC-SHA256 签名与请求头
+     *
+     * 自 requestApi() 抽出，便于离线对照腾讯云官方“签名方法 v3”测试向量验证；
+     * 算法步骤与原实现完全一致。
+     *
+     * @param string $action API 动作（如 SendSms）
+     * @param string $payload 请求体 JSON 字符串（参与签名的确切字节）
+     * @param int $timestamp Unix 时间戳（秒）
+     * @return array{canonicalRequest:string,stringToSign:string,credentialScope:string,signature:string,authorization:string,headers:array}
+     */
+    protected function buildTc3Signature(string $action, string $payload, int $timestamp): array
+    {
+        $date = gmdate('Y-m-d', $timestamp);
+        $service = $this->service;
+
+        // 步骤1：拼接规范请求串
+        $httpRequestMethod = 'POST';
+        $canonicalUri = '/';
+        $canonicalQueryString = '';
+        $canonicalHeaders = "content-type:application/json; charset=utf-8\nhost:{$this->host}\nx-tc-action:" . strtolower($action) . "\n";
+        $signedHeaders = 'content-type;host;x-tc-action';
+        $hashedPayload = hash('SHA256', $payload);
+        $canonicalRequest = "{$httpRequestMethod}\n{$canonicalUri}\n{$canonicalQueryString}\n{$canonicalHeaders}\n{$signedHeaders}\n{$hashedPayload}";
+
+        // 步骤2：拼接待签名字符串
+        $algorithm = 'TC3-HMAC-SHA256';
+        $credentialScope = "{$date}/{$service}/tc3_request";
+        $hashedCanonicalRequest = hash('SHA256', $canonicalRequest);
+        $stringToSign = "{$algorithm}\n{$timestamp}\n{$credentialScope}\n{$hashedCanonicalRequest}";
+
+        // 步骤3：计算签名
+        $signature = $this->tc3Sign($stringToSign, $this->tc3SigningKey($date, $service));
+
+        // 步骤4：拼接 Authorization
+        $authorization = "{$algorithm} Credential={$this->secretId}/{$credentialScope}, SignedHeaders={$signedHeaders}, Signature={$signature}";
+
+        // 请求头：Content-Type 必须与 canonicalHeaders 中的 content-type 字节一致
+        // （application/json; charset=utf-8，小写 utf-8，分号后一个空格）
+        $headers = [
+            'Authorization' => $authorization,
+            'Content-Type' => 'application/json; charset=utf-8',
+            'Host' => $this->host,
+            'X-TC-Action' => $action,
+            'X-TC-Version' => $this->version,
+            'X-TC-Timestamp' => (string) $timestamp,
+            'X-TC-Region' => $this->region,
+        ];
+
+        return compact('canonicalRequest', 'stringToSign', 'credentialScope', 'signature', 'authorization', 'headers');
+    }
+
+    /**
+     * 派生 TC3 签名密钥（二进制）
+     *
+     * SecretDate = HMAC_SHA256("TC3"+SecretKey, Date)
+     * SecretService = HMAC_SHA256(SecretDate, Service)
+     * SecretSigning = HMAC_SHA256(SecretService, "tc3_request")
+     *
+     * @param string $date UTC 日期（Y-m-d）
+     * @param string $service 产品名
+     * @return string 二进制签名密钥
+     */
+    protected function tc3SigningKey(string $date, string $service): string
+    {
+        $secretDate = hash_hmac('SHA256', $date, 'TC3' . $this->secretKey, true);
+        $secretService = hash_hmac('SHA256', $service, $secretDate, true);
+        return hash_hmac('SHA256', 'tc3_request', $secretService, true);
+    }
+
+    /**
+     * 用签名密钥对待签名串做 HMAC-SHA256（小写 hex）
+     *
+     * @param string $stringToSign 待签名字符串
+     * @param string $signingKey 二进制签名密钥
+     * @return string 签名（小写 hex）
+     */
+    protected function tc3Sign(string $stringToSign, string $signingKey): string
+    {
+        return hash_hmac('SHA256', $stringToSign, $signingKey);
     }
 
     /**
@@ -354,24 +410,6 @@ class TencentSmsDriver extends AbstractSmsDriver
         return $message->context['templateId'] ?? '';
     }
 
-    /**
-     * 构建完整短信内容（签名+模板文本）
-     *
-     * @param string $sign
-     * @param SmsMessage $message
-     * @return string
-     */
-    private function buildFullContent(string $sign, SmsMessage $message): string
-    {
-        $paramStr = '';
-        if (!empty($message->params)) {
-            $paramStr = implode(', ', array_map(function ($k, $v) {
-                return "{$k}={$v}";
-            }, array_keys($message->params), array_values($message->params)));
-        }
-
-        return "【{$sign}】模板场景:{$message->scene}" . ($paramStr ? " 参数:{$paramStr}" : '');
-    }
 
     /**
      * 提取回调数据

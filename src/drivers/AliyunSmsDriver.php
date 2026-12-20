@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 阿里云短信驱动
  *
@@ -278,12 +279,8 @@ class AliyunSmsDriver extends AbstractSmsDriver
         $response = $this->get($url);
         $data = $this->parseJsonResponse($response);
 
-        // 检查 API 错误
+        // 检查 API 错误（HTTP 200 但 body 带错误码；HTTP 4xx/5xx 已在 get() 抛出并附带厂商错误详情）
         if (isset($data['Code']) && $data['Code'] !== 'OK') {
-            // 区分可重试和不可重试的错误
-            $retryableCodes = ['isv.BUSINESS_LIMIT_CONTROL', 'isv.SMS_FREQUENCY_OVER_LIMIT', 'Throttling'];
-            $isRetryable = in_array($data['Code'], $retryableCodes);
-
             throw new SendException(
                 "阿里云 API 错误：{$data['Message']}",
                 $this->name,
@@ -330,24 +327,6 @@ class AliyunSmsDriver extends AbstractSmsDriver
         return $message->context['templateId'] ?? '';
     }
 
-    /**
-     * 构建完整短信内容
-     *
-     * @param string $sign
-     * @param SmsMessage $message
-     * @return string
-     */
-    private function buildFullContent(string $sign, SmsMessage $message): string
-    {
-        $paramStr = '';
-        if (!empty($message->params)) {
-            $paramStr = implode(', ', array_map(function ($k, $v) {
-                return "{$k}={$v}";
-            }, array_keys($message->params), array_values($message->params)));
-        }
-
-        return "【{$sign}】模板场景:{$message->scene}" . ($paramStr ? " 参数:{$paramStr}" : '');
-    }
 
     /**
      * 提取回调数据

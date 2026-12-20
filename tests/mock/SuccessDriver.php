@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 测试用成功驱动（Mock）
  *
@@ -17,6 +18,11 @@ use zhangzhangzui\yii2sms\SmsResult;
 class SuccessDriver extends AbstractSmsDriver
 {
     /**
+     * @var array 最近一次 send() 收到的 message->context（供测试断言 templateId 传递）
+     */
+    public static $lastContext = [];
+
+    /**
      * @var string 驱动名称
      */
     protected $name = 'mock_success';
@@ -30,6 +36,7 @@ class SuccessDriver extends AbstractSmsDriver
     public function send(SmsMessage $message): SmsResult
     {
         $startTime = microtime(true);
+        self::$lastContext = $message->context;
 
         return new SmsResult([
             'success' => true,
@@ -41,7 +48,7 @@ class SuccessDriver extends AbstractSmsDriver
             'sign' => $message->sign ?: '测试签名',
             'scene' => $message->scene,
             'params' => $message->params,
-            'fullContent' => "【{$message->sign}】Mock发送成功",
+            'fullContent' => $this->buildFullContent((string) ($message->sign ?: '测试签名'), $message),
             'duration' => microtime(true) - $startTime,
         ]);
     }

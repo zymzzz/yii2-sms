@@ -14,8 +14,8 @@
 - **两阶段 API** — prepare → send，先校验再发送
 - **送达状态追踪** — 主动查询 + 回调通知双重确认
 - **回调签名验证** — 防止伪造回调
-- **短信签名多级兜底** — 调用参数 > 组件配置 > 场景配置 > 厂商配置
-- **发送日志（可选）** — 数据库记录完整发送历史
+- **短信签名多级兜底** — 调用参数 > 渠道配置 > 场景配置 > 组件默认（故障转移时按目标渠道重新解析）
+- **发送日志（可选）** — 数据库记录完整发送历史，手机号默认脱敏入库（PII 合规）
 - **手机号格式校验** — 国内11位 / 国际号码
 - **异步失败重发** — 送达失败时排除原厂商重新发送
 
@@ -39,13 +39,13 @@ composer require zhangzhangzui/yii2-sms
         'defaultSign' => 'YourSign',              // 默认短信签名
         'tablePrefix' => 'byte',                 // 日志表前缀（可选）
         'enableLog' => true,                     // 启用数据库日志（可选）
+        'maskPhone' => true,                     // 入库手机号脱敏（默认 true，存为 138****1234）
         'channels' => [
             'aliyun' => [
                 'class' => 'zhangzhangzui\yii2sms\drivers\AliyunSmsDriver',
                 'accessKeyId' => 'your-access-key-id',
                 'accessKeySecret' => 'your-access-key-secret',
                 'sign' => 'YourSign',
-                'priority' => 1,
             ],
             'tencent' => [
                 'class' => 'zhangzhangzui\yii2sms\drivers\TencentSmsDriver',
@@ -53,7 +53,6 @@ composer require zhangzhangzui/yii2-sms
                 'secretKey' => 'your-secret-key',
                 'appId' => 'your-app-id',
                 'sign' => 'YourSign',
-                'priority' => 2,
             ],
             'huawei' => [
                 'class' => 'zhangzhangzui\yii2sms\drivers\HuaweiSmsDriver',
@@ -70,12 +69,18 @@ composer require zhangzhangzui/yii2-sms
         ],
         'scenes' => [
             'verify_code' => [
+                // content：完整短信文案模板，{参数名} 占位符自动替换。
+                // 配置后 SmsResult::fullContent 与日志表 full_content 字段
+                // 返回用户真实收到的内容（含【签名】前缀）；不配则回退调试拼接格式。
+                // 写在场景级 = 各渠道共享；写在渠道级 = 覆盖场景级。
+                'content' => '您的动态验证码为：{code}，为了保障您的账户安全，请勿向他人泄漏验证码信息！',
                 'aliyun'  => ['templateId' => 'SMS_001', 'paramMap' => ['code' => 'code']],
                 'tencent' => ['templateId' => '1234567', 'paramMap' => ['code']],
                 'huawei'  => ['templateId' => 'hw_001', 'paramMap' => ['code']],
                 'baidu'   => ['templateId' => 'bd_001', 'paramMap' => ['code' => 'code']],
             ],
             'promotion' => [
+                'content' => '您关注的{product}限时{discount}折优惠，详情进店咨询！',
                 'aliyun'  => ['templateId' => 'SMS_002', 'paramMap' => ['product' => 'product', 'discount' => 'discount']],
                 'tencent' => ['templateId' => '7654321', 'paramMap' => ['product', 'discount']],
             ],
@@ -174,9 +179,14 @@ $overview = Yii::$app->sms->getHealthOverview();
 短信签名的优先级（从高到低）：
 
 1. **调用时传入** — `send()` 第四个参数
-2. **组件配置** — `defaultSign`
-3. **场景配置** — `sceneSigns['verify_code']`
-4. **厂商配置** — `channels['aliyun']['sign']`
+2. **渠道级配置** — `channels['aliyun']['sign']`（内联写法）或 `channelSigns['aliyun']`（专用配置，两者同配时后者优先）
+3. **场景级配置** — `sceneSigns['verify_code']`
+4. **组件默认** — `defaultSign`（全局兜底）
+
+> 签名必须在**实际发送的厂商**处审核备案，因此渠道级优先于全局默认：
+> 故障转移到哪个渠道，就自动改用那个渠道的签名（按目标渠道重新解析），
+> 不会带着主渠道的签名去发备用渠道。`SmsResult::sign` 与 `fullContent` 的【签名】前缀
+> 返回的都是实际使用的签名。
 
 ## 故障转移策略
 
@@ -192,12 +202,12 @@ $overview = Yii::$app->sms->getHealthOverview();
 | 字段 | 说明 |
 |------|------|
 | message_id | 我方消息ID |
-| phone_number | 手机号 |
+| phone_number | 手机号（默认脱敏存储 `138****1234`，`maskPhone=false` 时明文） |
 | scene | 业务场景 |
 | channel | 实际使用的厂商 |
 | status | success / fail |
 | provider_serial_no | 运营商序列号 |
-| full_content | 完整短信内容 |
+| full_content | 完整短信内容（配置 content 模板时为用户真实收到的文案，否则为调试拼接格式） |
 | error_message | 错误消息 |
 | failover_log | 故障转移记录（JSON） |
 | duration | 请求耗时（秒） |
@@ -207,6 +217,52 @@ $overview = Yii::$app->sms->getHealthOverview();
 ```bash
 php yii migrate
 ```
+
+> 迁移的表名解析是确定性的：迁移自身 `$tablePrefix` 属性优先，其次回退应用组件 `\Yii::$app->sms->tablePrefix`，最后回退 `sms_log`。`safeUp()`/`safeDown()` 共用同一解析逻辑，up/down 目标永远一致，不依赖迁移执行时的组件配置状态。
+>
+> **手机号脱敏**：日志入库时手机号默认脱敏（`maskPhone=true`，存为 `138****1234`），驱动层应用日志同步脱敏；关联排查请使用 `message_id`。仅在有明确合规前提（如库级加密）时才设 `maskPhone=false`。静态方法 `Sms::maskPhoneNumber()` 可在业务层复用（导出/对外日志场景）。
+
+## 短信内容渲染（fullContent）
+
+厂商模板内容存在云端，组件默认拿不到真实文案。在场景（或渠道）配置 `content` 模板后，组件会用原始命名参数替换 `{参数名}` 占位符并前置【签名】，`SmsResult::fullContent` 与日志表 `full_content` 字段即为用户实际收到的内容：
+
+```php
+'scenes' => [
+    'verify_code' => [
+        'content' => '您的动态验证码为：{code}，为了保障您的账户安全，请勿向他人泄漏验证码信息！',
+        'tencent' => ['templateId' => '1234567', 'paramMap' => ['code']],
+        'aliyun'  => ['templateId' => 'SMS_001', 'paramMap' => ['code' => 'code']],
+    ],
+],
+```
+
+`content` 也可以配在**渠道级**（tencent/aliyun 等键内），用于某厂商审核通过的文案与共享文案不一致时覆盖：
+
+```php
+'scenes' => [
+    'verify_code' => [
+        // 场景级：各渠道共享文案
+        'content' => '您的动态验证码为：{code}，为了保障您的账户安全，请勿向他人泄漏验证码信息！',
+        'tencent' => ['templateId' => '1234567', 'paramMap' => ['code']],
+        'aliyun'  => [
+            'templateId' => 'SMS_001',
+            'paramMap' => ['code' => 'code'],
+            // 渠道级：仅阿里云使用此文案（优先级高于场景级）
+            'content' => '验证码{code}，您正在进行身份验证，5分钟内有效，请勿泄露给他人！',
+        ],
+    ],
+],
+```
+
+```php
+$result = Yii::$app->sms->send('13800138000', 'verify_code', ['code' => '123456']);
+echo $result->fullContent;
+// 【YourSign】您的动态验证码为：123456，为了保障您的账户安全，请勿向他人泄漏验证码信息！
+```
+
+- **优先级**：渠道级 `content`（配在 `tencent`/`aliyun` 等键内）> 场景级 `content`（与渠道键平级）> 未配置（回退旧版调试拼接格式，向后兼容）
+- **占位符**：`{code}`、`{product}` 等，与 `paramMap` 的源参数名对应；未替换的占位符原样保留（便于发现配置遗漏）
+- **注意**：`content` 应与厂商控制台审核通过的模板文案保持一致，组件不做内容校验
 
 ## 支持的国际号码
 

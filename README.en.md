@@ -14,8 +14,8 @@ Zero third-party SDK, all provider signatures constructed manually, high perform
 - **Two-Phase API** — prepare → send, validate first then send
 - **Delivery Status Tracking** — Active query + callback notification dual confirmation
 - **Callback Signature Verification** — Prevents fake callbacks
-- **SMS Signature Multi-Level Fallback** — Call parameter > Component config > Scene config > Provider config
-- **Send Logs (Optional)** — Database records of complete send history
+- **SMS Signature Multi-Level Fallback** — Call parameter > Channel config > Scene config > Component default (re-resolved per target channel on failover)
+- **Send Logs (Optional)** — Database records of complete send history, phone numbers masked by default (PII compliance)
 - **Phone Number Validation** — Domestic 11-digit / International numbers
 - **Async Failed Resend** — Exclude original provider when resending on delivery failure
 
@@ -39,13 +39,13 @@ Add to your Yii2 app's `config/main.php` or `config/web.php`:
         'defaultSign' => 'YourSign',
         'tablePrefix' => 'byte',           // Log table prefix (optional)
         'enableLog' => true,               // Enable database logging (optional)
+        'maskPhone' => true,               // Mask phone numbers in DB logs (default true, stored as 138****1234)
         'channels' => [
             'aliyun' => [
                 'class' => 'zhangzhangzui\yii2sms\drivers\AliyunSmsDriver',
                 'accessKeyId' => 'your-access-key-id',
                 'accessKeySecret' => 'your-access-key-secret',
                 'sign' => 'YourSign',
-                'priority' => 1,
             ],
             'tencent' => [
                 'class' => 'zhangzhangzui\yii2sms\drivers\TencentSmsDriver',
@@ -53,7 +53,6 @@ Add to your Yii2 app's `config/main.php` or `config/web.php`:
                 'secretKey' => 'your-secret-key',
                 'appId' => 'your-app-id',
                 'sign' => 'YourSign',
-                'priority' => 2,
             ],
             'huawei' => [
                 'class' => 'zhangzhangzui\yii2sms\drivers\HuaweiSmsDriver',
@@ -70,12 +69,19 @@ Add to your Yii2 app's `config/main.php` or `config/web.php`:
         ],
         'scenes' => [
             'verify_code' => [
+                // content: full SMS text template with {param} placeholders.
+                // When set, SmsResult::fullContent and the full_content log column
+                // return the actual message the user receives (with [sign] prefix);
+                // otherwise falls back to a debug format. Scene-level = shared by all
+                // channels; channel-level overrides scene-level.
+                'content' => 'Your verification code is {code}. Never share it with anyone!',
                 'aliyun'  => ['templateId' => 'SMS_001', 'paramMap' => ['code' => 'code']],
                 'tencent' => ['templateId' => '1234567', 'paramMap' => ['code']],
                 'huawei'  => ['templateId' => 'hw_001', 'paramMap' => ['code']],
                 'baidu'   => ['templateId' => 'bd_001', 'paramMap' => ['code' => 'code']],
             ],
             'promotion' => [
+                'content' => '{product} is now {discount}% off for a limited time!',
                 'aliyun'  => ['templateId' => 'SMS_002', 'paramMap' => ['product' => 'product', 'discount' => 'discount']],
                 'tencent' => ['templateId' => '7654321', 'paramMap' => ['product', 'discount']],
             ],
@@ -171,9 +177,11 @@ Pass unified business params `['code' => '123456']`, the component auto-adapts t
 Priority (highest to lowest):
 
 1. **Passed at call time** — 4th parameter of `send()`
-2. **Component config** — `defaultSign`
+2. **Channel config** — `channels['aliyun']['sign']` (inline) or `channelSigns['aliyun']` (dedicated; dedicated wins if both set)
 3. **Scene config** — `sceneSigns['verify_code']`
-4. **Provider config** — `channels['aliyun']['sign']`
+4. **Component default** — `defaultSign` (global fallback)
+
+> A signature must be approved at the provider that actually sends the message, so channel-level beats global default: on failover the component re-resolves the sign for the target channel instead of sending with the primary channel's sign. `SmsResult::sign` and the 【sign】 prefix in `fullContent` always reflect the sign actually used.
 
 ## Failover Strategy
 
@@ -189,12 +197,12 @@ When `enableLog` is enabled, the component writes to `{tablePrefix}_sms_log`:
 | Field | Description |
 |-------|-------------|
 | message_id | Our message ID |
-| phone_number | Phone number |
+| phone_number | Phone number (masked by default `138****1234`; plaintext when `maskPhone=false`) |
 | scene | Business scene |
 | channel | Actual provider used |
 | status | success / fail |
 | provider_serial_no | Provider serial number |
-| full_content | Complete SMS content |
+| full_content | Complete SMS content (actual user-facing text when a `content` template is configured; debug format otherwise) |
 | error_message | Error message |
 | failover_log | Failover records (JSON) |
 | duration | Request duration (seconds) |
@@ -204,6 +212,48 @@ Run migration:
 ```bash
 php yii migrate
 ```
+
+## Content Rendering (fullContent)
+
+Provider-side template texts live in the cloud, so the component cannot fetch them. Configure a `content` template per scene (or per channel) and the component will substitute `{param}` placeholders with the original named params and prepend the signature — `SmsResult::fullContent` and the `full_content` log column then contain the actual message the user receives:
+
+```php
+'scenes' => [
+    'verify_code' => [
+        'content' => 'Your verification code is {code}. Never share it with anyone!',
+        'tencent' => ['templateId' => '1234567', 'paramMap' => ['code']],
+        'aliyun'  => ['templateId' => 'SMS_001', 'paramMap' => ['code' => 'code']],
+    ],
+],
+```
+
+`content` can also be configured at the **channel level** (inside the `tencent`/`aliyun` keys) to override the shared scene-level text when a provider's approved template differs:
+
+```php
+'scenes' => [
+    'verify_code' => [
+        // Scene level: shared by all channels
+        'content' => 'Your verification code is {code}. Never share it with anyone!',
+        'tencent' => ['templateId' => '1234567', 'paramMap' => ['code']],
+        'aliyun'  => [
+            'templateId' => 'SMS_001',
+            'paramMap' => ['code' => 'code'],
+            // Channel level: Aliyun only (takes precedence over scene level)
+            'content' => 'Code {code}, valid for 5 minutes. Do not share!',
+        ],
+    ],
+],
+```
+
+```php
+$result = Yii::$app->sms->send('13800138000', 'verify_code', ['code' => '123456']);
+echo $result->fullContent;
+// [YourSign] Your verification code is 123456. Never share it with anyone!
+```
+
+- **Priority**: channel-level `content` (inside `tencent`/`aliyun` keys) > scene-level `content` (sibling of channel keys) > not configured (falls back to the legacy debug format, fully backward compatible)
+- **Placeholders**: `{code}`, `{product}`, etc., matching the source param names in `paramMap`; unreplaced placeholders are kept as-is so config omissions stay visible
+- **Note**: keep `content` in sync with the provider-approved template text; the component does not validate it
 
 ## International Numbers
 
